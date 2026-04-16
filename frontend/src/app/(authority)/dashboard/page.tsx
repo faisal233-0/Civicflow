@@ -9,12 +9,31 @@ import dynamic from "next/dynamic";
 
 const Map = dynamic(() => import("@/components/Map"), { ssr: false });
 
+// Simple distance function (Haversine)
+function getDistance(lat1: number, lon1: number, lat2: number, lon2: number) {
+  const R = 6371e3;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
 export default function AuthorityDashboard() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [issues, setIssues] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState("queue");
+  const [resolutionModalOpen, setResolutionModalOpen] = useState(false);
+  const [selectedIssue, setSelectedIssue] = useState<any>(null);
+  const [resolutionFile, setResolutionFile] = useState<File | null>(null);
+  const [resolutionPreview, setResolutionPreview] = useState<string | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [verificationError, setVerificationError] = useState<string | null>(null);
+  const [officerLocation, setOfficerLocation] = useState<{lat: number, lng: number} | null>(null);
 
   useEffect(() => {
     const fetchIssues = () => {
@@ -40,6 +59,13 @@ export default function AuthorityDashboard() {
   }, [isAuthenticated]);
 
   const handleUpdateStatus = async (issueId: string, newStatus: string) => {
+    if (newStatus === "Resolved") {
+      const issue = issues.find(i => i.id === issueId);
+      setSelectedIssue(issue);
+      setResolutionModalOpen(true);
+      return;
+    }
+
     setUpdating(issueId);
     try {
       const res = await fetch(`http://localhost:8000/issues/${issueId}/status`, {
@@ -48,7 +74,6 @@ export default function AuthorityDashboard() {
         body: JSON.stringify({ status: newStatus })
       });
       if (res.ok) {
-        // Optimistically update UI so it feels instant
         setIssues(issues.map(i => i.id === issueId ? { ...i, status: newStatus } : i));
       }
     } catch (e) {
@@ -56,6 +81,66 @@ export default function AuthorityDashboard() {
     } finally {
       setUpdating(null);
     }
+  };
+
+  const submitResolution = async () => {
+    if (!resolutionFile || !selectedIssue) return;
+    setIsVerifying(true);
+    setVerificationError(null);
+
+    // 1. Get current location for verification (Simulating metadata check)
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      const { latitude, longitude } = pos.coords;
+      const distance = getDistance(latitude, longitude, selectedIssue.lat, selectedIssue.lng);
+
+      if (distance > 50) {
+        setVerificationError(`Location mismatch detected (${Math.round(distance)}m). Please upload photo from the actual site.`);
+        setIsVerifying(false);
+        return;
+      }
+
+      // 2. Upload photo to Supabase
+      try {
+        const { createClient } = await import("@supabase/supabase-js");
+        const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
+        
+        const fileExt = resolutionFile.name.split('.').pop();
+        const fileName = `resolutions/${Date.now()}.${fileExt}`;
+        const { error: uploadError } = await supabase.storage.from('photos').upload(fileName, resolutionFile);
+
+        if (uploadError) throw uploadError;
+
+        const { data: { publicUrl } } = supabase.storage.from('photos').getPublicUrl(fileName);
+
+        // 3. Update status in backend
+        const res = await fetch(`http://localhost:8000/issues/${selectedIssue.id}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ 
+            status: "Resolved",
+            resolution_photo_url: publicUrl,
+            resolution_lat: latitude,
+            resolution_lng: longitude
+          })
+        });
+
+        if (res.ok) {
+          setIssues(issues.map(i => i.id === selectedIssue.id ? { ...i, status: "Resolved", resolution_photo_url: publicUrl } : i));
+          setResolutionModalOpen(false);
+          setResolutionFile(null);
+          setResolutionPreview(null);
+        } else {
+          setVerificationError("Failed to update status on server.");
+        }
+      } catch (e: any) {
+        setVerificationError("Upload failed: " + e.message);
+      } finally {
+        setIsVerifying(false);
+      }
+    }, () => {
+      setVerificationError("Unable to verify location. Geographic check required for resolution.");
+      setIsVerifying(false);
+    });
   };
 
   const openIssues = issues.filter(i => i.status !== "Resolved");
@@ -305,6 +390,92 @@ export default function AuthorityDashboard() {
 
         </div>
       </main>
+
+      {/* Resolution Modal */}
+      {resolutionModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-300">
+          <Card className="w-full max-w-lg bg-slate-900 border-slate-800 shadow-2xl">
+            <CardHeader>
+              <CardTitle className="text-white flex items-center gap-2">
+                <CheckCircle2 className="h-5 w-5 text-emerald-400" />
+                Resolve Ticket: {selectedIssue?.reference_id}
+              </CardTitle>
+              <CardDescription className="text-slate-400">
+                You are strictly required to upload a resolution photo from the site to close this ticket.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <div className="space-y-3">
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-500">Official Evidence</label>
+                <div className={`border-2 border-dashed rounded-xl p-8 text-center transition-colors ${resolutionPreview ? 'border-emerald-500/50 bg-emerald-500/5' : 'border-slate-800 hover:border-slate-700 bg-slate-950/50'}`}>
+                  {resolutionPreview ? (
+                    <div className="relative group">
+                      <img src={resolutionPreview} className="mx-auto h-48 w-full object-cover rounded-lg shadow-xl" />
+                      <button 
+                        onClick={() => {setResolutionFile(null); setResolutionPreview(null);}}
+                        className="absolute top-2 right-2 p-1 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      <div className="mx-auto w-12 h-12 bg-slate-800 rounded-full flex items-center justify-center text-slate-400">
+                        <MapIcon className="h-6 w-6" />
+                      </div>
+                      <div className="space-y-1">
+                        <p className="text-sm font-semibold text-white">Capture or upload photo</p>
+                        <p className="text-xs text-slate-500">Must contain geographic metadata</p>
+                      </div>
+                      <input 
+                        type="file" 
+                        accept="image/*" 
+                        capture="environment"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            setResolutionFile(file);
+                            setResolutionPreview(URL.createObjectURL(file));
+                          }
+                        }}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" 
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {verificationError && (
+                <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-lg flex gap-3 text-red-400">
+                  <AlertTriangle className="h-5 w-5 shrink-0" />
+                  <p className="text-sm font-medium">{verificationError}</p>
+                </div>
+              )}
+            </CardContent>
+            <div className="p-6 border-t border-slate-800 flex gap-3">
+              <Button 
+                variant="outline" 
+                className="flex-1 border-slate-700 text-slate-400"
+                onClick={() => {
+                  setResolutionModalOpen(false);
+                  setResolutionFile(null);
+                  setResolutionPreview(null);
+                  setVerificationError(null);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button 
+                className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold disabled:opacity-50"
+                disabled={!resolutionFile || isVerifying}
+                onClick={submitResolution}
+              >
+                {isVerifying ? "Verifying GPS..." : "Confirm & Resolve"}
+              </Button>
+            </div>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }
