@@ -21,6 +21,18 @@ export default function ReportIssue() {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [nearbyIssues, setNearbyIssues] = useState<any[]>([]);
+  const [nearbyResolved, setNearbyResolved] = useState<any[]>([]);
+  const [userId, setUserId] = useState<string | null>(null);
+
+  useEffect(() => {
+    // Basic mock user ID for the demo/gamification
+    let storedId = localStorage.getItem("cf_user_id");
+    if (!storedId) {
+      storedId = "user_" + Math.random().toString(36).substring(7);
+      localStorage.setItem("cf_user_id", storedId);
+    }
+    setUserId(storedId);
+  }, []);
 
   useEffect(() => {
     if (position) {
@@ -28,12 +40,29 @@ export default function ReportIssue() {
         .then(res => res.json())
         .then(data => {
           if (data.status === 'success') {
-            setNearbyIssues(data.issues);
+            setNearbyIssues(data.issues.filter((i: any) => i.status !== 'Resolved'));
+            setNearbyResolved(data.issues.filter((i: any) => i.status === 'Resolved'));
           }
         })
         .catch(console.error);
     }
   }, [position]);
+
+  const handleVerify = async (issueId: string, status: 'Confirmed' | 'Broken') => {
+    try {
+      const res = await fetch(`http://localhost:8000/issues/${issueId}/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId, verification_status: status })
+      });
+      if (res.ok) {
+        alert(status === 'Confirmed' ? "Verification submitted! You've earned +20 points." : "Issue reported as still broken. Authorities will be notified.");
+        setNearbyResolved(nearbyResolved.filter(i => i.id !== issueId));
+      }
+    } catch (e) {
+      alert("Error submitting verification.");
+    }
+  };
 
   const handleUpvote = async (issueId: string) => {
     try {
@@ -107,6 +136,7 @@ export default function ReportIssue() {
           severity: formData.get("severity"),
           description: formData.get("description"),
           photo_url: photoUrl,
+          user_id: userId
         }),
       });
       
@@ -180,6 +210,37 @@ export default function ReportIssue() {
                 </div>
               ))}
             </CardContent>
+          </Card>
+        )}
+
+        {nearbyResolved.length > 0 && (
+          <Card className="border-teal-500/30 bg-teal-500/10 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-500 shadow-2xl overflow-hidden relative">
+             <div className="absolute top-0 right-0 w-32 h-32 bg-teal-500/20 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
+             <CardHeader className="border-b border-teal-500/20">
+                <CardTitle className="text-teal-400 flex items-center gap-2">⚖️ Citizen Jury: Verify Nearby</CardTitle>
+                <CardDescription className="text-teal-200/80">Authorities marked these as 'Resolved'. Can you confirm if they are truly fixed?</CardDescription>
+             </CardHeader>
+             <CardContent className="space-y-4 pt-6">
+                {nearbyResolved.map(issue => (
+                   <div key={issue.id} className="flex flex-col sm:flex-row gap-4 justify-between items-center p-5 bg-slate-900 border border-slate-700 rounded-xl shadow-lg border-l-4 border-l-teal-500">
+                      <div className="flex-1 w-full">
+                         <p className="font-bold text-lg capitalize text-white flex items-center gap-2">
+                            {issue.category.replace("-", " ")}
+                            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-slate-800 text-slate-400">Ref: {issue.reference_id}</span>
+                         </p>
+                         <p className="text-xs text-slate-400 mt-1">Resolution evidence provided by officer.</p>
+                      </div>
+                      <div className="flex gap-2 w-full sm:w-auto">
+                        <Button size="sm" className="flex-1 bg-teal-600 hover:bg-teal-500 text-white font-bold" onClick={() => handleVerify(issue.id, 'Confirmed')}>
+                          Confirm Fix
+                        </Button>
+                        <Button size="sm" variant="outline" className="flex-1 border-red-500/50 text-red-400 hover:bg-red-500/10 font-bold" onClick={() => handleVerify(issue.id, 'Broken')}>
+                          Still Broken
+                        </Button>
+                      </div>
+                   </div>
+                ))}
+             </CardContent>
           </Card>
         )}
 

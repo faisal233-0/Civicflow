@@ -1,8 +1,23 @@
+"use client";
+
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { AlertCircle, ArrowRight, ShieldCheck, MapPin } from "lucide-react";
+import { AlertCircle, ArrowRight, ShieldCheck, MapPin, Trophy, Star } from "lucide-react";
+import { useState, useEffect } from "react";
 
 export default function CitizenHome() {
+  const [leaderboard, setLeaderboard] = useState<any[]>([]);
+
+  useEffect(() => {
+    fetch("http://localhost:8000/leaderboard")
+      .then(res => res.json())
+      .then(data => {
+        if (data.status === 'success') {
+          setLeaderboard(data.leaderboard);
+        }
+      })
+      .catch(console.error);
+  }, []);
   return (
     <main className="relative min-h-screen flex flex-col items-center justify-center overflow-hidden bg-slate-950 text-slate-50 selection:bg-indigo-500/30">
       {/* Background gradients */}
@@ -50,7 +65,7 @@ export default function CitizenHome() {
         </div>
         
         {/* Right Side: Abstract Visual / Glass Card */}
-        <div className="flex-1 hidden md:flex justify-center relative animate-in fade-in slide-in-from-right-12 duration-1000 delay-200">
+        <div className="flex-1 hidden md:flex flex-col gap-8 justify-center items-center relative animate-in fade-in slide-in-from-right-12 duration-1000 delay-200">
           <div className="relative w-full max-w-md aspect-square rounded-full border border-slate-800 bg-slate-900/50 backdrop-blur-3xl shadow-2xl flex items-center justify-center overflow-hidden">
              {/* Mock map interface floating in space */}
              <div className="absolute inset-4 rounded-full border border-slate-700/50 overflow-hidden opacity-30 bg-[url('https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png')] bg-repeat bg-center"></div>
@@ -70,6 +85,43 @@ export default function CitizenHome() {
                   <p className="font-bold text-white tracking-wide">Issue Resolved</p>
                   <p className="text-xs text-slate-400 font-medium">Park Ave • Authority Verified</p>
                 </div>
+             </div>
+          </div>
+
+          {/* Leaderboard Section */}
+          <div className="w-full max-w-md bg-slate-900/40 backdrop-blur-xl border border-slate-800 rounded-3xl p-8 shadow-2xl animate-in fade-in zoom-in duration-1000 delay-500">
+             <div className="flex items-center justify-between mb-6">
+                <div className="flex items-center gap-2">
+                   <Trophy className="h-5 w-5 text-amber-400" />
+                   <h3 className="text-lg font-black text-white uppercase tracking-tight">Neighborhood Heroes</h3>
+                </div>
+                <Star className="h-5 w-5 text-indigo-400 animate-pulse" />
+             </div>
+             <div className="space-y-4">
+                {leaderboard.length === 0 ? (
+                  <div className="text-center py-4 text-slate-500 text-sm font-medium italic">Scanning for local heroes...</div>
+                ) : (
+                  leaderboard.slice(0, 3).map((user, idx) => (
+                    <div key={user.id} className="flex items-center justify-between p-3 bg-slate-950/50 border border-slate-800 rounded-2xl hover:border-indigo-500/30 transition-colors group">
+                       <div className="flex items-center gap-4">
+                          <div className={`h-8 w-8 rounded-full flex items-center justify-center font-black text-xs ${idx === 0 ? 'bg-amber-500 text-amber-950' : idx === 1 ? 'bg-slate-300 text-slate-900' : 'bg-orange-600 text-orange-100'}`}>
+                             {idx + 1}
+                          </div>
+                          <div>
+                             <p className="text-sm font-bold text-white group-hover:text-indigo-300 transition-colors uppercase tracking-tight">{user.username || user.full_name || 'Hero ' + user.id.substring(0,4)}</p>
+                             <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">Active Guardian</p>
+                          </div>
+                       </div>
+                       <div className="text-right">
+                          <p className="text-lg font-black text-indigo-400">{user.profile_points}</p>
+                          <p className="text-[9px] text-slate-600 font-black uppercase tracking-tighter">Impact Pts</p>
+                       </div>
+                    </div>
+                  ))
+                )}
+             </div>
+             <div className="mt-6 pt-6 border-t border-slate-800 flex justify-center">
+                <p className="text-[10px] font-black text-slate-600 uppercase tracking-[0.3em]">Join the rank of guardians</p>
              </div>
           </div>
         </div>
